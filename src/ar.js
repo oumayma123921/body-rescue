@@ -132,13 +132,23 @@ async function startAR() {
     anchor.group.add(new THREE.AxesHelper(0.6));
 
     let modelRoot = null;
+    let allMeshes = [];
     let targetVisible = false;
     let selected = null;
+    let isolate = false;
+
+    // Isolate mode: hide every mesh except the selected one
+    function applyIsolation() {
+      allMeshes.forEach((m) => {
+        m.visible = !isolate || !selected || m === selected;
+      });
+    }
 
     // Select a mesh (used by clicks and by the debug buttons)
     function selectMesh(mesh) {
       if (selected) setHighlight(selected, false);
       selected = mesh;
+      applyIsolation();
 
       if (!mesh) {
         showInfo('No part selected', 'Click directly on the model.');
@@ -161,23 +171,36 @@ async function startAR() {
       setStatus(`Loading ${modelName}...`);
       const gltf = await loadModel();
       modelRoot = gltf.scene;
-      const meshes = prepareMeshes(modelRoot);
+      allMeshes = prepareMeshes(modelRoot);
       anchor.group.add(fitModel(modelRoot));
 
-      console.log(`Meshes in ${modelName}:`, meshes.map((m) => m.name));
+      console.log(`Meshes in ${modelName}:`, allMeshes.map((m) => m.name));
 
       if (DEBUG) {
         debugPanel.style.display = 'flex';
+
         const title = document.createElement('div');
-        title.textContent = `${modelName}: ${meshes.length} meshes (click one)`;
+        title.textContent = `${modelName}: ${allMeshes.length} meshes`;
         debugPanel.append(title);
-        meshes.forEach((m) => {
+
+        const isoBtn = document.createElement('button');
+        const refreshIso = () => {
+          isoBtn.textContent = `Isolate: ${isolate ? 'ON' : 'OFF'}`;
+          applyIsolation();
+        };
+        isoBtn.addEventListener('click', () => { isolate = !isolate; refreshIso(); });
+        Object.assign(isoBtn.style, { padding: '5px 8px', fontSize: '12px' });
+        refreshIso();
+        debugPanel.append(isoBtn);
+
+        allMeshes.forEach((m) => {
           const b = document.createElement('button');
           b.textContent = m.name || '(no name)';
           Object.assign(b.style, { padding: '5px 8px', fontSize: '12px' });
           b.addEventListener('click', () => selectMesh(m));
           debugPanel.append(b);
         });
+
         const clear = document.createElement('button');
         clear.textContent = 'Clear selection';
         Object.assign(clear.style, { padding: '5px 8px', fontSize: '12px' });
@@ -212,8 +235,9 @@ async function startAR() {
       pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
 
-      const hits = raycaster.intersectObject(modelRoot, true);
-      selectMesh(hits.length ? hits[0].object : null);
+      // Raycaster ignores .visible, so skip hidden meshes ourselves
+      const hit = raycaster.intersectObject(modelRoot, true).find((h) => h.object.visible);
+      selectMesh(hit ? hit.object : null);
     });
 
     anchor.onTargetFound = () => { targetVisible = true; setStatus('Marker FOUND', 'found'); };
