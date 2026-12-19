@@ -112,6 +112,8 @@ function setMeshGlow(mesh, on) {
   m.emissiveIntensity = on ? 1.0 : mesh.userData.baseIntensity;
 }
 
+const CYAN = [0.0, 1.0, 1.0]; // highlight color (linear RGB)
+
 // Only the vertices of ONE part (a lobe inside a color-coded mesh):
 // that part gets brighter, everything else is dimmed.
 function setRegionHighlight(mesh, partId, on) {
@@ -127,8 +129,8 @@ function setRegionHighlight(mesh, partId, on) {
     for (let k = 0; k < 3; k++) {
       const v = orig[i * n + k];
       if (!on) col.array[i * n + k] = v;
-      else if (ids[i] === partId) col.array[i * n + k] = v * 0.4 + 0.6; // towards white
-      else col.array[i * n + k] = v * 0.35; // dimmed
+      else if (ids[i] === partId) col.array[i * n + k] = v * 0.2 + CYAN[k] * 0.8; // bright cyan
+      else col.array[i * n + k] = v * 0.45; // dimmed
     }
   }
   col.needsUpdate = true;
