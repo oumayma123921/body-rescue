@@ -1,78 +1,309 @@
-const video = document.getElementById('cam');
+import * as THREE from 'three';
+import { MindARThree } from 'mindar-image-three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {
+  findPart,
+  meshColorHex,
+  partsFor,
+  saveOverride,
+  exportOverrides,
+  clearOverrides,
+} from './anatomy.js';
+
+const container = document.getElementById('ar');
 const startBtn = document.getElementById('start');
-const deviceSel = document.getElementById('devices');
-const logEl = document.getElementById('log');
+const statusEl = document.getElementById('status');
+const infoEl = document.getElementById('info');
 
-let libsReport = 'Loading libraries…';
-const render = (extra = '') => { logEl.textContent = libsReport + extra; };
+// ?model=brain_lobes -> models/brain_lobes.glb
+const urlParams = new URLSearchParams(location.search);
+const modelName = urlParams.get('model') || 'brain_lobes';
+const MODEL_URL = modelName.includes('.')
+  ? `./models/${modelName}`
+  : `./models/${modelName}.glb`;
 
-// Check 1: the three libraries load from the CDN
-async function checkLibs() {
-  const lines = [];
+// Tweak from the URL: ?rx=0&ry=90&rz=0&size=0.7 (angles in degrees)
+const deg = (name, fallback) => (parseFloat(urlParams.get(name) ?? fallback) * Math.PI) / 180;
+const TARGET_SIZE = parseFloat(urlParams.get('size') ?? '0.7');
+const MODEL_ROTATION_X = deg('rx', 0);
+const MODEL_ROTATION_Y = deg('ry', 0);
+const MODEL_ROTATION_Z = deg('rz', 0);
+const DEBUG = urlParams.get('debug') === '1';
 
-  try {
-    const THREE = await import('three');
-    lines.push(`three r${THREE.REVISION}: OK`);
-  } catch (e) {
-    lines.push(`three: FAILED (${e.message})`);
-  }
-
-  try {
-    const mp = await import('@mediapipe/tasks-vision');
-    const ok = typeof mp.HandLandmarker?.createFromOptions === 'function';
-    lines.push(`MediaPipe HandLandmarker: ${ok ? 'OK' : 'MISSING'}`);
-  } catch (e) {
-    lines.push(`MediaPipe: FAILED (${e.message})`);
-  }
-
-  try {
-    const mind = await import('mindar-image-three');
-    lines.push(`MindAR (MindARThree): ${mind.MindARThree ? 'OK' : 'MISSING'}`);
-  } catch (e) {
-    lines.push(`MindAR: FAILED (${e.message})`);
-  }
-
-  libsReport = lines.join('\n');
-  render();
+function setStatus(text, cls = '') {
+  statusEl.textContent = text;
+  statusEl.className = cls;
 }
 
-// List cameras (labels appear only after permission is granted)
-async function listCameras() {
-  const devices = await navigator.mediaDevices.enumerateDevices();
-  const cams = devices.filter((d) => d.kind === 'videoinput');
-  deviceSel.innerHTML = '';
-  cams.forEach((c, i) => {
-    const opt = document.createElement('option');
-    opt.value = c.deviceId;
-    opt.textContent = c.label || `Camera ${i + 1}`;
-    deviceSel.appendChild(opt);
+function showHint() {
+  infoEl.innerHTML = '<p class="hint">Click a part of the model to inspect it.</p>';
+}
+
+function showInfo(title, text) {
+  infoEl.innerHTML = '';
+  const h = document.createElement('h2');
+  h.textContent = title;
+  const p = document.createElement('p');
+  p.textContent = text;
+  infoEl.append(h, p);
+}
+
+// Debug panel: one button per mesh (only with &debug=1)
+const debugPanel = document.createElement('div');
+Object.assign(debugPanel.style, {
+  position: 'fixed', right: '12px', top: '12px', zIndex: 10,
+  display: 'none', flexDirection: 'column', gap: '4px',
+  maxWidth: '240px', maxHeight: '70vh', overflow: 'auto',
+  padding: '8px 10px', background: '#0a1426cc', border: '1px solid #3de1ff66',
+  borderRadius: '8px', fontSize: '12px', color: '#d8f3ff',
+});
+document.body.appendChild(debugPanel);
+
+function loadModel() {
+  return new Promise((resolve, reject) => {
+    new GLTFLoader().load(MODEL_URL, resolve, undefined, reject);
   });
 }
 
-async function startCamera() {
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        deviceId: deviceSel.value ? { exact: deviceSel.value } : undefined,
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 30 },
-      },
-      audio: false,
-    });
-    video.srcObject = stream;
-    await video.play();
-    await listCameras();
+function fitModel(model) {
+  // Center the model at the origin and scale its largest side to TARGET_SIZE
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const scale = TARGET_SIZE / Math.max(size.x, size.y, size.z);
+  model.scale.setScalar(scale);
+  model.position.copy(center.multiplyScalar(-scale));
 
-    const s = stream.getVideoTracks()[0].getSettings();
-    render(
-      `\n\nWebcam: OK\nResolution: ${s.width}x${s.height}\nFPS: ${s.frameRate}\nSecure context: ${window.isSecureContext}`
-    );
+  // Pivot: rotate the whole model and lift it above the marker plane
+  const pivot = new THREE.Group();
+  pivot.add(model);
+  pivot.rotation.x = MODEL_ROTATION_X;
+  pivot.rotation.y = MODEL_ROTATION_Y;
+  pivot.rotation.z = MODEL_ROTATION_Z;
+  pivot.position.z = TARGET_SIZE / 2;
+  return pivot;
+}
+
+// Give every mesh its own material so highlighting one doesn't affect others
+function prepareMeshes(root) {
+  const meshes = [];
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.material && !Array.isArray(o.material)) {
+      o.material = o.material.clone();
+      if ('emissive' in o.material) {
+        o.userData.baseEmissive = o.material.emissive.getHex();
+        o.userData.baseIntensity = o.material.emissiveIntensity ?? 1;
+      }
+    }
+    meshes.push(o);
+  });
+  return meshes;
+}
+
+// Strong cyan glow: visible even on white meshes
+function setHighlight(mesh, on) {
+  const m = mesh.material;
+  if (!m || Array.isArray(m) || !('emissive' in m)) return;
+  m.emissive.setHex(on ? 0x00e5ff : mesh.userData.baseEmissive);
+  m.emissiveIntensity = on ? 1.0 : mesh.userData.baseIntensity;
+}
+
+// Names of a mesh and its ancestors (some GLBs name the parent, not the mesh)
+function namesOf(mesh, root) {
+  const names = [];
+  for (let o = mesh; o && o !== root.parent; o = o.parent) {
+    if (o.name) names.push(o.name);
+  }
+  return names;
+}
+
+async function startAR() {
+  startBtn.disabled = true;
+  setStatus('Loading marker and camera...');
+
+  try {
+    const mindar = new MindARThree({
+      container,
+      imageTargetSrc: './markers/agent.mind',
+    });
+    const { renderer, scene, camera } = mindar;
+
+    // Lights (PBR materials need them)
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.4));
+    const dir = new THREE.DirectionalLight(0xffffff, 1.6);
+    dir.position.set(1, 2, 3);
+    scene.add(dir);
+
+    const anchor = mindar.addAnchor(0);
+    anchor.group.add(new THREE.AxesHelper(0.6));
+
+    let modelRoot = null;
+    let allMeshes = [];
+    let targetVisible = false;
+    let selected = null;
+    let isolate = false;
+
+    // Isolate mode: hide every mesh except the selected one
+    function applyIsolation() {
+      allMeshes.forEach((m) => {
+        m.visible = !isolate || !selected || m === selected;
+      });
+    }
+
+    // Select a mesh (used by clicks and by the debug buttons)
+    function selectMesh(mesh) {
+      if (selected) setHighlight(selected, false);
+      selected = mesh;
+      applyIsolation();
+
+      if (!mesh) {
+        showInfo('No part selected', 'Click directly on the model.');
+        return;
+      }
+
+      setHighlight(mesh, true);
+      const names = namesOf(mesh, modelRoot);
+      console.log('Selected:', names, meshColorHex(mesh));
+      const part = findPart(names, mesh, modelName);
+      if (part) {
+        showInfo(part.title, part.text);
+      } else {
+        showInfo(names[0] || '(unnamed mesh)', `No description yet for ${names[0] || 'this mesh'}.`);
+      }
+    }
+
+    // Load the organ, or fall back to a red cube
+    try {
+      setStatus(`Loading ${modelName}...`);
+      const gltf = await loadModel();
+      modelRoot = gltf.scene;
+      allMeshes = prepareMeshes(modelRoot);
+      anchor.group.add(fitModel(modelRoot));
+
+      console.log(`Meshes in ${modelName}:`, allMeshes.map((m) => m.name));
+
+      if (DEBUG) {
+        debugPanel.style.display = 'flex';
+        const btnStyle = { padding: '5px 8px', fontSize: '12px' };
+
+        const title = document.createElement('div');
+        title.textContent = `${modelName}: ${allMeshes.length} meshes`;
+        debugPanel.append(title);
+
+        const isoBtn = document.createElement('button');
+        const refreshIso = () => {
+          isoBtn.textContent = `Isolate: ${isolate ? 'ON' : 'OFF'}`;
+          applyIsolation();
+        };
+        isoBtn.addEventListener('click', () => { isolate = !isolate; refreshIso(); });
+        Object.assign(isoBtn.style, btnStyle);
+        refreshIso();
+        debugPanel.append(isoBtn);
+
+        allMeshes.forEach((m) => {
+          const b = document.createElement('button');
+          b.textContent = m.name || '(no name)';
+          Object.assign(b.style, btnStyle);
+          b.addEventListener('click', () => selectMesh(m));
+          debugPanel.append(b);
+        });
+
+        const clear = document.createElement('button');
+        clear.textContent = 'Clear selection';
+        Object.assign(clear.style, btnStyle);
+        clear.addEventListener('click', () => { selectMesh(null); showHint(); });
+        debugPanel.append(clear);
+
+        // ---- Assign a part to the selected mesh ----
+        const sel = document.createElement('select');
+        partsFor(modelName).forEach((p) => {
+          const o = document.createElement('option');
+          o.value = p.id;
+          o.textContent = p.title;
+          sel.append(o);
+        });
+        Object.assign(sel.style, { padding: '5px', fontSize: '12px' });
+
+        const assign = document.createElement('button');
+        assign.textContent = 'Assign to selected mesh';
+        assign.addEventListener('click', () => {
+          if (!selected) return;
+          saveOverride(modelName, selected.name || namesOf(selected, modelRoot)[0], sel.value);
+          selectMesh(selected); // refresh the description
+        });
+
+        const copy = document.createElement('button');
+        copy.textContent = 'Copy mapping';
+        copy.addEventListener('click', async () => {
+          const txt = exportOverrides(modelName);
+          console.log(txt);
+          try {
+            await navigator.clipboard.writeText(txt);
+            copy.textContent = 'Copied!';
+          } catch {
+            copy.textContent = 'See console';
+          }
+        });
+
+        const reset = document.createElement('button');
+        reset.textContent = 'Reset mapping';
+        reset.addEventListener('click', () => {
+          clearOverrides(modelName);
+          selectMesh(null);
+          showHint();
+        });
+
+        [assign, copy, reset].forEach((b) => Object.assign(b.style, btnStyle));
+        debugPanel.append(sel, assign, copy, reset);
+      }
+      showHint();
+    } catch (err) {
+      console.error('Model failed to load:', err);
+      const cube = new THREE.Mesh(
+        new THREE.BoxGeometry(0.4, 0.4, 0.4),
+        new THREE.MeshStandardMaterial({ color: 0xff5a5a })
+      );
+      cube.position.z = 0.2;
+      anchor.group.add(cube);
+      setStatus(`Model not loaded (red cube shown): ${err.message || err}`, 'error');
+    }
+
+    // Mouse / touch selection (raycasting)
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+
+    container.addEventListener('pointerdown', (e) => {
+      if (!modelRoot) return;
+      if (!targetVisible) {
+        showInfo('Marker not visible', 'Show the marker to the camera, then click on the model.');
+        return;
+      }
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+
+      // Raycaster ignores .visible, so skip hidden meshes ourselves
+      const hit = raycaster.intersectObject(modelRoot, true).find((h) => h.object.visible);
+      selectMesh(hit ? hit.object : null);
+    });
+
+    anchor.onTargetFound = () => { targetVisible = true; setStatus('Marker FOUND', 'found'); };
+    anchor.onTargetLost = () => { targetVisible = false; setStatus('Marker lost: show it to the camera'); };
+
+    await mindar.start();
+    if (!statusEl.classList.contains('error')) setStatus('Camera ready: show the marker');
+
+    renderer.setAnimationLoop(() => {
+      renderer.render(scene, camera);
+    });
   } catch (err) {
-    render(`\n\nWebcam ERROR: ${err.name}: ${err.message}`);
+    console.error(err);
+    setStatus(`ERROR: ${err.name}: ${err.message}`, 'error');
+    startBtn.disabled = false;
   }
 }
 
-startBtn.addEventListener('click', startCamera);
-listCameras();
-checkLibs();
+startBtn.addEventListener('click', startAR);
