@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MISSION: BODY RESCUE</title>
+  <link rel="stylesheet" href="./src/style.css" />
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+      "mindar-image-three": "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js",
+      "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs"
+    }
+  }
+  </script>
+</head>
+<body>
+  <main>
+    <h1>MISSION: BODY RESCUE</h1>
+    <p class="sub">Stage 1: environment check (GitHub Pages)</p>
+
+    <video id="cam" autoplay playsinline muted></video>
+
+    <div class="row">
+      <button id="start">Start webcam</button>
+      <select id="devices"></select>
+    </div>
+
+    <pre id="log">Loading libraries…</pre>
+  </main>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
