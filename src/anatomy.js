@@ -208,8 +208,3 @@ export function findPart(names, mesh, modelName = 'brain_lobes', hit = null) {
   }
   return null;
 }
-  if (info && info.sat > 0.25) {
-    return parts.find((p) => p.hue && info.hue >= p.hue[0] && info.hue <= p.hue[1]) || null;
-  }
-  return null;
-}
