@@ -158,7 +158,7 @@ async function startAR() {
       setHighlight(mesh, true);
       const names = namesOf(mesh, modelRoot);
       console.log('Selected:', names, meshColorHex(mesh));
-      const part = findPart(names, mesh);
+      const part = findPart(names, mesh, modelName);
       if (part) {
         showInfo(part.title, part.text);
       } else {
