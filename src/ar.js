@@ -141,7 +141,7 @@ async function startAR() {
       const meshes = prepareMeshes(modelRoot);
       anchor.group.add(fitModel(modelRoot));
 
-      const names = meshes.map((m) => m.name || '(no name)');
+      const names = meshes.map((m) => `${m.name || '(no name)'}  ${meshColorHex(m)}`);
       console.log(`Meshes in ${modelName}:`, names);
       if (DEBUG) {
         debugPanel.textContent = `${modelName}\n${names.length} mesh(es):\n` + names.join('\n');
