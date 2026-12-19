@@ -113,81 +113,24 @@ export const NAME_OVERRIDES = {
 const partsFor = (modelName) =>
   norm(modelName).includes('heart') ? HEART_PARTS : BRAIN_PARTS;
 
-// ---------- Color helpers ----------
-const toSrgb = (v) =>
-  v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
-
-function rgbToHsl(r, g, b) {
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  let h = 0;
-  let s = 0;
-  if (max !== min) {
-    const d = max - min;
-    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
-    else if (max === g) h = (b - r) / d + 2;
-    else h = (r - g) / d + 4;
-    h *= 60;
-  }
-  return { h, s, l };
-}
-
-const toHex = (r, g, b) =>
-  '#' + [r, g, b].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
-
-// Color of the exact point that was clicked (average of the 3 triangle vertices).
-// Works when the model stores its colors as vertex colors (COLOR_0).
-function hitColorInfo(hit) {
-  const geo = hit && hit.object && hit.object.geometry;
-  const attr = geo && geo.attributes && geo.attributes.color;
-  if (!attr || !hit.face) return null;
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  for (const i of [hit.face.a, hit.face.b, hit.face.c]) {
-    r += attr.getX(i);
-    g += attr.getY(i);
-    b += attr.getZ(i);
-  }
-  r = toSrgb(r / 3);
-  g = toSrgb(g / 3);
-  b = toSrgb(b / 3);
-  const hsl = rgbToHsl(r, g, b);
-  return { hue: hsl.h, sat: hsl.s, hex: toHex(r, g, b), source: 'vertex' };
-}
-
-// Fallback: the material color of the mesh
-function materialColorInfo(mesh) {
-  const c = mesh && mesh.material && mesh.material.color;
+function colorInfo(mesh) {
+  const c = mesh.material && mesh.material.color;
   if (!c) return null;
-  const r = toSrgb(c.r);
-  const g = toSrgb(c.g);
-  const b = toSrgb(c.b);
-  const hsl = rgbToHsl(r, g, b);
-  return { hue: hsl.h, sat: hsl.s, hex: toHex(r, g, b), source: 'material' };
+  const hsl = {};
+  c.getHSL(hsl, 'srgb');
+  return { hue: hsl.h * 360, sat: hsl.s, hex: `#${c.getHexString()}` };
 }
 
 export function meshColorHex(mesh) {
-  const info = materialColorInfo(mesh);
+  const info = colorInfo(mesh);
   return info ? info.hex : 'unknown';
-}
-
-// Text shown when no description is found (helps tuning)
-export function colorLabel(hit, mesh) {
-  const v = hitColorInfo(hit);
-  if (v) return `Clicked color: ${v.hex} (hue ${Math.round(v.hue)}, sat ${v.sat.toFixed(2)})`;
-  const m = materialColorInfo(mesh);
-  return `No vertex colors. Material color: ${m ? m.hex : 'unknown'}`;
 }
 
 const matches = (n, part) =>
   part.rules.some((rule) => rule.every((w) => n.includes(w)));
 
-// names = mesh name + parent names.
-// Order: manual overrides, keywords in names, then the clicked point's color.
-export function findPart(names, mesh, modelName = 'brain_lobes', hit = null) {
+// names = mesh name + parent names. Order: overrides, keywords, then color (brain only).
+export function findPart(names, mesh, modelName = 'brain_lobes') {
   const parts = partsFor(modelName);
   const overrides = NAME_OVERRIDES[modelName] || {};
 
@@ -202,7 +145,7 @@ export function findPart(names, mesh, modelName = 'brain_lobes', hit = null) {
     if (part) return part;
   }
 
-  const info = hitColorInfo(hit) || materialColorInfo(mesh);
+  const info = colorInfo(mesh);
   if (info && info.sat > 0.25) {
     return parts.find((p) => p.hue && info.hue >= p.hue[0] && info.hue <= p.hue[1]) || null;
   }
