@@ -55,6 +55,7 @@ function fitModel(model) {
   pivot.add(model);
   pivot.rotation.x = MODEL_ROTATION_X;
   pivot.rotation.y = MODEL_ROTATION_Y;
+  pivot.rotation.z = MODEL_ROTATION_Z;
   pivot.position.z = TARGET_SIZE / 2;
   return pivot;
 }
