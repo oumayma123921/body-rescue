@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MindARThree } from 'mindar-image-three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { findPart, meshColorHex } from './anatomy.js';
+import { findPart, colorLabel, meshColorHex } from './anatomy.js';
 
 const container = document.getElementById('ar');
 const startBtn = document.getElementById('start');
@@ -94,12 +94,12 @@ function prepareMeshes(root) {
   return meshes;
 }
 
-// Strong cyan glow: visible even on white meshes
+// Cyan glow on the selected mesh
 function setHighlight(mesh, on) {
   const m = mesh.material;
   if (!m || Array.isArray(m) || !('emissive' in m)) return;
   m.emissive.setHex(on ? 0x00e5ff : mesh.userData.baseEmissive);
-  m.emissiveIntensity = on ? 1.0 : mesh.userData.baseIntensity;
+  m.emissiveIntensity = on ? 0.35 : mesh.userData.baseIntensity;
 }
 
 // Names of a mesh and its ancestors (some GLBs name the parent, not the mesh)
@@ -145,7 +145,7 @@ async function startAR() {
     }
 
     // Select a mesh (used by clicks and by the debug buttons)
-    function selectMesh(mesh) {
+    function selectMesh(mesh, hit = null) {
       if (selected) setHighlight(selected, false);
       selected = mesh;
       applyIsolation();
@@ -157,12 +157,15 @@ async function startAR() {
 
       setHighlight(mesh, true);
       const names = namesOf(mesh, modelRoot);
-      console.log('Selected:', names, meshColorHex(mesh));
-      const part = findPart(names, mesh, modelName);
+      console.log('Selected:', names, meshColorHex(mesh), colorLabel(hit, mesh));
+      const part = findPart(names, mesh, modelName, hit);
       if (part) {
         showInfo(part.title, part.text);
       } else {
-        showInfo(names[0] || '(unnamed mesh)', `No description yet for ${names[0] || 'this mesh'}.`);
+        showInfo(
+          names[0] || '(unnamed mesh)',
+          `No description yet. ${colorLabel(hit, mesh)}`
+        );
       }
     }
 
@@ -237,7 +240,7 @@ async function startAR() {
 
       // Raycaster ignores .visible, so skip hidden meshes ourselves
       const hit = raycaster.intersectObject(modelRoot, true).find((h) => h.object.visible);
-      selectMesh(hit ? hit.object : null);
+      selectMesh(hit ? hit.object : null, hit || null);
     });
 
     anchor.onTargetFound = () => { targetVisible = true; setStatus('Marker FOUND', 'found'); };
