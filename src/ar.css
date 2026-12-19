@@ -42,3 +42,19 @@ button {
 }
 button:hover { background: #12305a; }
 button:disabled { opacity: 0.5; cursor: default; }
+#info {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 10;
+  max-width: 340px;
+  padding: 12px 16px;
+  background: #0a1426e6;
+  border: 1px solid #3de1ff66;
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+#info h2 { margin: 0 0 6px; font-size: 17px; color: #3de1ff; }
+#info p { margin: 0; }
+#info .hint { opacity: 0.7; }
