@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MindARThree } from 'mindar-image-three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { findPart } from './anatomy.js';
+import { findPart, meshColorHex } from './anatomy.js';
 
 const container = document.getElementById('ar');
 const startBtn = document.getElementById('start');
@@ -96,8 +96,8 @@ function prepareMeshes(root) {
 function setHighlight(mesh, on) {
   const m = mesh.material;
   if (!m || Array.isArray(m) || !('emissive' in m)) return;
-  m.emissive.setHex(on ? 0x3de1ff : mesh.userData.baseEmissive);
-  m.emissiveIntensity = on ? 0.8 : mesh.userData.baseIntensity;
+  m.emissive.setHex(on ? 0xffffff : mesh.userData.baseEmissive);
+  m.emissiveIntensity = on ? 0.5 : mesh.userData.baseIntensity;
 }
 
 // Names of a mesh and its ancestors (some GLBs name the parent, not the mesh)
@@ -163,8 +163,12 @@ async function startAR() {
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
 
-    renderer.domElement.addEventListener('pointerdown', (e) => {
-      if (!modelRoot || !targetVisible) return;
+    container.addEventListener('pointerdown', (e) => {
+      if (!modelRoot) return;
+      if (!targetVisible) {
+        showInfo('Marker not visible', 'Show the marker to the camera, then click on the model.');
+        return;
+      }
 
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -178,17 +182,21 @@ async function startAR() {
       selected = mesh;
 
       if (!mesh) {
-        showHint();
+        showInfo('No part selected', 'Click directly on the model.');
         return;
       }
 
       setHighlight(mesh, true);
       const names = namesOf(mesh, modelRoot);
-      const part = findPart(names);
+      console.log('Clicked:', names, meshColorHex(mesh));
+      const part = findPart(names, mesh);
       if (part) {
         showInfo(part.title, part.text);
       } else {
-        showInfo(names[0] || '(unnamed mesh)', 'No description yet for this structure.');
+        showInfo(
+          names[0] || '(unnamed mesh)',
+          `No description yet. Mesh: ${names.join(' > ')} | color: ${meshColorHex(mesh)}`
+        );
       }
     });
 
