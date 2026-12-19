@@ -1,39 +1,55 @@
 import * as THREE from 'three';
 import { MindARThree } from 'mindar-image-three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { findPart } from './anatomy.js';
 
 const container = document.getElementById('ar');
 const startBtn = document.getElementById('start');
 const statusEl = document.getElementById('status');
+const infoEl = document.getElementById('info');
 
 // ?model=brain_lobes -> models/brain_lobes.glb
-const modelName = new URLSearchParams(location.search).get('model') || 'brain_lobes';
+const urlParams = new URLSearchParams(location.search);
+const modelName = urlParams.get('model') || 'brain_lobes';
 const MODEL_URL = modelName.includes('.')
   ? `./models/${modelName}`
   : `./models/${modelName}.glb`;
 
 // Tweak from the URL: ?rx=0&ry=90&rz=0&size=0.7 (angles in degrees)
-const urlParams = new URLSearchParams(location.search);
 const deg = (name, fallback) => (parseFloat(urlParams.get(name) ?? fallback) * Math.PI) / 180;
 const TARGET_SIZE = parseFloat(urlParams.get('size') ?? '0.7');
 const MODEL_ROTATION_X = deg('rx', 0);
 const MODEL_ROTATION_Y = deg('ry', 0);
 const MODEL_ROTATION_Z = deg('rz', 0);
+const DEBUG = urlParams.get('debug') === '1';
 
 function setStatus(text, cls = '') {
   statusEl.textContent = text;
   statusEl.className = cls;
 }
 
-// Small panel listing mesh names
-const info = document.createElement('pre');
-Object.assign(info.style, {
+function showHint() {
+  infoEl.innerHTML = '<p class="hint">Click a part of the model to inspect it.</p>';
+}
+
+function showInfo(title, text) {
+  infoEl.innerHTML = '';
+  const h = document.createElement('h2');
+  h.textContent = title;
+  const p = document.createElement('p');
+  p.textContent = text;
+  infoEl.append(h, p);
+}
+
+// Debug panel listing mesh names (only with &debug=1)
+const debugPanel = document.createElement('pre');
+Object.assign(debugPanel.style, {
   position: 'fixed', right: '12px', top: '12px', zIndex: 10, margin: 0,
   maxWidth: '260px', maxHeight: '60vh', overflow: 'auto',
   padding: '8px 10px', background: '#0a1426cc', border: '1px solid #3de1ff66',
   borderRadius: '8px', fontSize: '11px', color: '#d8f3ff', display: 'none',
 });
-document.body.appendChild(info);
+document.body.appendChild(debugPanel);
 
 function loadModel() {
   return new Promise((resolve, reject) => {
@@ -60,6 +76,39 @@ function fitModel(model) {
   return pivot;
 }
 
+// Give every mesh its own material so highlighting one doesn't affect others
+function prepareMeshes(root) {
+  const meshes = [];
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.material && !Array.isArray(o.material)) {
+      o.material = o.material.clone();
+      if ('emissive' in o.material) {
+        o.userData.baseEmissive = o.material.emissive.getHex();
+        o.userData.baseIntensity = o.material.emissiveIntensity ?? 1;
+      }
+    }
+    meshes.push(o);
+  });
+  return meshes;
+}
+
+function setHighlight(mesh, on) {
+  const m = mesh.material;
+  if (!m || Array.isArray(m) || !('emissive' in m)) return;
+  m.emissive.setHex(on ? 0x3de1ff : mesh.userData.baseEmissive);
+  m.emissiveIntensity = on ? 0.8 : mesh.userData.baseIntensity;
+}
+
+// Names of a mesh and its ancestors (some GLBs name the parent, not the mesh)
+function namesOf(mesh, root) {
+  const names = [];
+  for (let o = mesh; o && o !== root.parent; o = o.parent) {
+    if (o.name) names.push(o.name);
+  }
+  return names;
+}
+
 async function startAR() {
   startBtn.disabled = true;
   setStatus('Loading marker and camera...');
@@ -80,18 +129,25 @@ async function startAR() {
     const anchor = mindar.addAnchor(0);
     anchor.group.add(new THREE.AxesHelper(0.6));
 
+    let modelRoot = null;
+    let targetVisible = false;
+    let selected = null;
+
     // Load the organ, or fall back to a red cube
     try {
       setStatus(`Loading ${modelName}...`);
       const gltf = await loadModel();
-      const pivot = fitModel(gltf.scene);
-      anchor.group.add(pivot);
+      modelRoot = gltf.scene;
+      const meshes = prepareMeshes(modelRoot);
+      anchor.group.add(fitModel(modelRoot));
 
-      const names = [];
-      gltf.scene.traverse((o) => { if (o.isMesh) names.push(o.name || '(no name)'); });
+      const names = meshes.map((m) => m.name || '(no name)');
       console.log(`Meshes in ${modelName}:`, names);
-      info.textContent = `${modelName}\n${names.length} mesh(es):\n` + names.join('\n');
-      info.style.display = 'block';
+      if (DEBUG) {
+        debugPanel.textContent = `${modelName}\n${names.length} mesh(es):\n` + names.join('\n');
+        debugPanel.style.display = 'block';
+      }
+      showHint();
     } catch (err) {
       console.error('Model failed to load:', err);
       const cube = new THREE.Mesh(
@@ -103,8 +159,41 @@ async function startAR() {
       setStatus(`Model not loaded (red cube shown): ${err.message || err}`, 'error');
     }
 
-    anchor.onTargetFound = () => setStatus('Marker FOUND', 'found');
-    anchor.onTargetLost = () => setStatus('Marker lost: show it to the camera');
+    // Mouse / touch selection (raycasting)
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      if (!modelRoot || !targetVisible) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+
+      const hits = raycaster.intersectObject(modelRoot, true);
+      const mesh = hits.length ? hits[0].object : null;
+
+      if (selected) setHighlight(selected, false);
+      selected = mesh;
+
+      if (!mesh) {
+        showHint();
+        return;
+      }
+
+      setHighlight(mesh, true);
+      const names = namesOf(mesh, modelRoot);
+      const part = findPart(names);
+      if (part) {
+        showInfo(part.title, part.text);
+      } else {
+        showInfo(names[0] || '(unnamed mesh)', 'No description yet for this structure.');
+      }
+    });
+
+    anchor.onTargetFound = () => { targetVisible = true; setStatus('Marker FOUND', 'found'); };
+    anchor.onTargetLost = () => { targetVisible = false; setStatus('Marker lost: show it to the camera'); };
 
     await mindar.start();
     if (!statusEl.classList.contains('error')) setStatus('Camera ready: show the marker');
