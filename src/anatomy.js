@@ -1,3 +1,20 @@
+// =====================================================================
+//  anatomy.js : "which part is this mesh / this spot of the model?"
+//
+//  Order used by findPart():
+//    1. overrides   (NAME_OVERRIDES below + the ones saved from the debug panel)
+//    2. keywords    (mesh name, then the names of its parents)
+//    3. vertex color (brain_lobes.glb: each lobe has its own color)
+//
+//  Real contents of the two models (read directly from the .glb files):
+//    heart.glb       -> Heart_basis, Av_valves, Ligament, Valves, Pulmonary_trunk,
+//                       Heart_ear, Veins, Aorta, Arteries2
+//    brain_lobes.glb -> Object_2 ... Object_7, every lobe is a COLOR on the
+//                       vertices (pink = frontal, cyan = parietal, yellow =
+//                       temporal, orange = occipital, green = deep structures);
+//                       one mesh can hold several lobes.
+// =====================================================================
+
 // Normalize: remove accents, lowercase
 const norm = (s) =>
   (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -14,12 +31,13 @@ const tokensOf = (s) =>
 // A part matches if ANY of its rules matches.
 // A rule matches if ALL its words match:
 //   'word'  -> contained in the name
-//   '#word' -> exact word (for short abbreviations like #lv)
+//   '#word' -> exact word (for short words like #ear, #lv)
+// `hue: [min, max]` (degrees) = color range used for color-coded models.
 export const BRAIN_PARTS = [
   {
     id: 'frontal',
     rules: [['frontal']],
-    hue: [250, 345], // purple / magenta
+    hue: [250, 345], // pink / magenta
     title: 'Lobe frontal',
     text: "Situé à l'avant du cerveau. Il contrôle les mouvements volontaires (cortex moteur), la planification, la prise de décision et le comportement. L'aire de Broca, impliquée dans la production du langage, s'y trouve (le plus souvent dans l'hémisphère gauche).",
   },
@@ -33,7 +51,7 @@ export const BRAIN_PARTS = [
   {
     id: 'temporal',
     rules: [['tempor']],
-    hue: [48, 95], // yellow / olive
+    hue: [48, 95], // yellow
     title: 'Lobe temporal',
     text: "Situé sur les côtés, au niveau des oreilles. Il traite l'audition (cortex auditif), participe à la compréhension du langage (aire de Wernicke) et à la mémoire (hippocampe).",
   },
@@ -43,6 +61,19 @@ export const BRAIN_PARTS = [
     hue: [10, 47], // orange
     title: 'Lobe occipital',
     text: "Situé à l'arrière du cerveau. C'est le centre de la vision : il reçoit et interprète les informations venant des yeux (cortex visuel).",
+  },
+  {
+    id: 'deep',
+    rules: [['thalam'], ['basal', 'gangli'], ['noyau']],
+    hue: [95, 165], // green
+    title: 'Structures profondes (thalamus, noyaux gris)',
+    text: "Au centre du cerveau, sous le cortex. Le thalamus fait relais : il redistribue presque toutes les informations sensorielles vers le cortex. Les noyaux gris centraux participent au contrôle du mouvement et à l'apprentissage des habitudes.",
+  },
+  {
+    id: 'corpus_callosum',
+    rules: [['corps', 'calleux'], ['corpus', 'callos']],
+    title: 'Corps calleux et fornix',
+    text: "Large faisceau de fibres qui relie les hémisphères gauche et droit et leur permet d'échanger des informations. Juste en dessous, le fornix relie l'hippocampe au reste du système limbique (mémoire).",
   },
   {
     id: 'cerebellum',
@@ -58,6 +89,7 @@ export const BRAIN_PARTS = [
   },
 ];
 
+// Order matters: the first part that matches wins (specific ones first).
 export const HEART_PARTS = [
   {
     id: 'right_atrium',
@@ -107,19 +139,58 @@ export const HEART_PARTS = [
     title: 'Veines caves',
     text: "La veine cave supérieure draine la tête, le cou et les bras ; l'inférieure draine le tronc et les jambes. Elles ramènent le sang pauvre en oxygène vers l'oreillette droite.",
   },
+  // ---- names found in heart.glb ----
   {
     id: 'coronary',
-    rules: [['coron']],
+    rules: [['coron'], ['#arteries'], ['#arteries2']],
     title: 'Artères coronaires',
     text: "Elles naissent de la base de l'aorte et entourent le cœur. Elles irriguent le muscle cardiaque (myocarde) en oxygène ; leur obstruction peut provoquer un infarctus.",
   },
+  {
+    id: 'cardiac_veins',
+    rules: [['#veins'], ['#vein'], ['cardiac', 'vein'], ['veine', 'cardiaque']],
+    title: 'Veines cardiaques',
+    text: "Elles récupèrent le sang pauvre en oxygène du muscle cardiaque et le ramènent vers l'oreillette droite, en grande partie par le sinus coronaire.",
+  },
+  {
+    id: 'av_valves',
+    rules: [['av_valve'], ['av', 'valve'], ['atrioventric'], ['mitral'], ['tricusp']],
+    title: 'Valves auriculo-ventriculaires',
+    text: "La valve tricuspide (à droite) et la valve mitrale (à gauche) séparent les oreillettes des ventricules. Des cordages tendineux les retiennent pour empêcher le sang de refluer quand le ventricule se contracte.",
+  },
+  {
+    id: 'semilunar_valves',
+    rules: [['#valves'], ['#valve'], ['semilun'], ['sigmoid']],
+    title: 'Valves aortique et pulmonaire',
+    text: "Valves en forme de petits nids de pigeon situées à la sortie des ventricules. Elles se ferment après chaque battement pour que le sang ne revienne pas dans le cœur.",
+  },
+  {
+    id: 'auricle',
+    rules: [['#ear'], ['auricul'], ['appendage']],
+    title: 'Auricule',
+    text: "Petite poche en forme d'oreille attachée à l'oreillette. Elle augmente le volume de l'oreillette et sert de réservoir de sang avant son passage dans le ventricule.",
+  },
+  {
+    id: 'ligament',
+    rules: [['ligament']],
+    title: 'Ligament artériel',
+    text: "Petit cordon fibreux entre l'aorte et l'artère pulmonaire. C'est le vestige du canal artériel, un passage qui existe avant la naissance et qui se referme après.",
+  },
+  {
+    id: 'myocardium',
+    rules: [['heart_basis'], ['myocard'], ['basis']],
+    title: 'Muscle cardiaque (myocarde)',
+    text: "Paroi musculaire du cœur. Ses contractions régulières propulsent le sang : les oreillettes reçoivent, les ventricules éjectent. La paroi du ventricule gauche est la plus épaisse car elle envoie le sang dans tout le corps.",
+  },
 ];
 
-// Manual mapping written by hand (optional), wins over keywords.
+// Manual mapping written by hand (optional), wins over everything else.
 // Keys are mesh names; "Cube.003" and "Cube_003" are treated the same.
-// { brain_lobes: { Object_2: 'frontal' }, heart: { Object_5: 'aorta' } }
 export const NAME_OVERRIDES = {
-  brain_lobes: {},
+  brain_lobes: {
+    // the arc in the middle of the brain (+ thin yellow fornix below it)
+    Object_6: 'corpus_callosum',
+  },
   heart: {},
 };
 
@@ -190,19 +261,82 @@ export function getOverrideId(modelName, meshName) {
   return saved[key] || manual[key] || null;
 }
 
-// ---------- color ----------
+// ---------- color (vertex colors first, then material color) ----------
 
-function colorInfo(mesh) {
+// r, g, b in 0..1 -> { hue (0..360), sat (0..1) }
+function hueSat(r, g, b) {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  if (d === 0) return { hue: 0, sat: 0 };
+  let h;
+  if (max === r) h = ((g - b) / d) % 6;
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  h *= 60;
+  if (h < 0) h += 360;
+  return { hue: h, sat: d / max };
+}
+
+function vertexHueSat(colorAttr, i) {
+  return hueSat(colorAttr.getX(i), colorAttr.getY(i), colorAttr.getZ(i));
+}
+
+function partFromHue(parts, hue, sat) {
+  if (sat <= 0.25) return null;
+  return parts.find((p) => p.hue && hue >= p.hue[0] && hue <= p.hue[1]) || null;
+}
+
+// Part id of EVERY vertex of a color-coded mesh (cached on the mesh).
+// Used to highlight only the lobe under the finger, not the whole mesh.
+export function vertexPartIds(mesh, modelName) {
+  if (mesh.userData._partIds) return mesh.userData._partIds;
+  const col = mesh.geometry && mesh.geometry.attributes.color;
+  if (!col) return null;
+  const parts = partsFor(modelName);
+  const ids = new Array(col.count);
+  let any = false;
+  for (let i = 0; i < col.count; i++) {
+    const { hue, sat } = vertexHueSat(col, i);
+    const p = partFromHue(parts, hue, sat);
+    ids[i] = p ? p.id : null;
+    if (p) any = true;
+  }
+  mesh.userData._partIds = any ? ids : null;
+  return mesh.userData._partIds;
+}
+
+// Part under a clicked face (majority of its 3 vertices), or the most
+// common part of the whole mesh when there is no click (debug buttons).
+function partFromVertexColors(parts, mesh, modelName, face) {
+  const ids = vertexPartIds(mesh, modelName);
+  if (!ids) return null;
+  let wanted;
+  if (face) {
+    const votes = {};
+    [face.a, face.b, face.c].forEach((v) => {
+      if (ids[v]) votes[ids[v]] = (votes[ids[v]] || 0) + 1;
+    });
+    wanted = Object.keys(votes).sort((a, b) => votes[b] - votes[a])[0];
+  } else {
+    const count = {};
+    ids.forEach((id) => {
+      if (id) count[id] = (count[id] || 0) + 1;
+    });
+    wanted = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+  }
+  return parts.find((p) => p.id === wanted) || null;
+}
+
+function materialColorInfo(mesh) {
   const c = mesh.material && mesh.material.color;
   if (!c) return null;
-  const hsl = {};
-  c.getHSL(hsl, 'srgb');
-  return { hue: hsl.h * 360, sat: hsl.s, hex: `#${c.getHexString()}` };
+  return hueSat(c.r, c.g, c.b);
 }
 
 export function meshColorHex(mesh) {
-  const info = colorInfo(mesh);
-  return info ? info.hex : 'unknown';
+  const c = mesh.material && mesh.material.color;
+  return c ? `#${c.getHexString()}` : 'unknown';
 }
 
 // ---------- matching ----------
@@ -215,26 +349,31 @@ function matches(raw, part) {
   );
 }
 
-// names = mesh name + parent names.
-// Order: overrides (saved + manual), keywords, then color (brain only).
-export function findPart(names, mesh, modelName = 'brain_lobes') {
+// names = mesh name + parent names; face = the clicked face (optional).
+// Returns { ...part, via: 'override' | 'name' | 'color' } or null.
+export function findPart(names, mesh, modelName = 'brain_lobes', face = null) {
   const parts = partsFor(modelName);
 
   for (const raw of names) {
     const id = getOverrideId(modelName, raw);
-    if (id) return parts.find((p) => p.id === id) || null;
+    if (id) {
+      const p = parts.find((x) => x.id === id);
+      return p ? { ...p, via: 'override' } : null;
+    }
   }
 
   for (const raw of names) {
     const part = parts.find((p) => matches(raw, p));
-    if (part) return part;
+    if (part) return { ...part, via: 'name' };
   }
 
-  if (!isHeart(modelName)) {
-    const info = colorInfo(mesh);
-    if (info && info.sat > 0.25) {
-      return parts.find((p) => p.hue && info.hue >= p.hue[0] && info.hue <= p.hue[1]) || null;
-    }
+  const byVertex = partFromVertexColors(parts, mesh, modelName, face);
+  if (byVertex) return { ...byVertex, via: 'color' };
+
+  const info = materialColorInfo(mesh);
+  if (info) {
+    const p = partFromHue(parts, info.hue, info.sat);
+    if (p) return { ...p, via: 'color' };
   }
   return null;
 }
