@@ -12,10 +12,13 @@ const MODEL_URL = modelName.includes('.')
   ? `./models/${modelName}`
   : `./models/${modelName}.glb`;
 
-// Tweak these if the model looks wrong
-const TARGET_SIZE = 0.8;               // largest dimension, in marker widths
-const MODEL_ROTATION_X = Math.PI / 2;  // makes the model "stand up" from a flat marker
-const MODEL_ROTATION_Y = 0;            // turn the model around its vertical axis if needed
+// Tweak from the URL: ?rx=0&ry=90&rz=0&size=0.7 (angles in degrees)
+const urlParams = new URLSearchParams(location.search);
+const deg = (name, fallback) => (parseFloat(urlParams.get(name) ?? fallback) * Math.PI) / 180;
+const TARGET_SIZE = parseFloat(urlParams.get('size') ?? '0.7');
+const MODEL_ROTATION_X = deg('rx', 0);
+const MODEL_ROTATION_Y = deg('ry', 0);
+const MODEL_ROTATION_Z = deg('rz', 0);
 
 function setStatus(text, cls = '') {
   statusEl.textContent = text;
