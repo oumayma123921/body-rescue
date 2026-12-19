@@ -41,13 +41,14 @@ function showInfo(title, text) {
   infoEl.append(h, p);
 }
 
-// Debug panel listing mesh names (only with &debug=1)
-const debugPanel = document.createElement('pre');
+// Debug panel: one button per mesh (only with &debug=1)
+const debugPanel = document.createElement('div');
 Object.assign(debugPanel.style, {
-  position: 'fixed', right: '12px', top: '12px', zIndex: 10, margin: 0,
-  maxWidth: '260px', maxHeight: '60vh', overflow: 'auto',
+  position: 'fixed', right: '12px', top: '12px', zIndex: 10,
+  display: 'none', flexDirection: 'column', gap: '4px',
+  maxWidth: '240px', maxHeight: '70vh', overflow: 'auto',
   padding: '8px 10px', background: '#0a1426cc', border: '1px solid #3de1ff66',
-  borderRadius: '8px', fontSize: '11px', color: '#d8f3ff', display: 'none',
+  borderRadius: '8px', fontSize: '12px', color: '#d8f3ff',
 });
 document.body.appendChild(debugPanel);
 
@@ -93,11 +94,12 @@ function prepareMeshes(root) {
   return meshes;
 }
 
+// Strong cyan glow: visible even on white meshes
 function setHighlight(mesh, on) {
   const m = mesh.material;
   if (!m || Array.isArray(m) || !('emissive' in m)) return;
-  m.emissive.setHex(on ? 0xffffff : mesh.userData.baseEmissive);
-  m.emissiveIntensity = on ? 0.5 : mesh.userData.baseIntensity;
+  m.emissive.setHex(on ? 0x00e5ff : mesh.userData.baseEmissive);
+  m.emissiveIntensity = on ? 1.0 : mesh.userData.baseIntensity;
 }
 
 // Names of a mesh and its ancestors (some GLBs name the parent, not the mesh)
@@ -133,6 +135,27 @@ async function startAR() {
     let targetVisible = false;
     let selected = null;
 
+    // Select a mesh (used by clicks and by the debug buttons)
+    function selectMesh(mesh) {
+      if (selected) setHighlight(selected, false);
+      selected = mesh;
+
+      if (!mesh) {
+        showInfo('No part selected', 'Click directly on the model.');
+        return;
+      }
+
+      setHighlight(mesh, true);
+      const names = namesOf(mesh, modelRoot);
+      console.log('Selected:', names, meshColorHex(mesh));
+      const part = findPart(names, mesh);
+      if (part) {
+        showInfo(part.title, part.text);
+      } else {
+        showInfo(names[0] || '(unnamed mesh)', `No description yet for ${names[0] || 'this mesh'}.`);
+      }
+    }
+
     // Load the organ, or fall back to a red cube
     try {
       setStatus(`Loading ${modelName}...`);
@@ -141,11 +164,25 @@ async function startAR() {
       const meshes = prepareMeshes(modelRoot);
       anchor.group.add(fitModel(modelRoot));
 
-      const names = meshes.map((m) => `${m.name || '(no name)'}  ${meshColorHex(m)}`);
-      console.log(`Meshes in ${modelName}:`, names);
+      console.log(`Meshes in ${modelName}:`, meshes.map((m) => m.name));
+
       if (DEBUG) {
-        debugPanel.textContent = `${modelName}\n${names.length} mesh(es):\n` + names.join('\n');
-        debugPanel.style.display = 'block';
+        debugPanel.style.display = 'flex';
+        const title = document.createElement('div');
+        title.textContent = `${modelName}: ${meshes.length} meshes (click one)`;
+        debugPanel.append(title);
+        meshes.forEach((m) => {
+          const b = document.createElement('button');
+          b.textContent = m.name || '(no name)';
+          Object.assign(b.style, { padding: '5px 8px', fontSize: '12px' });
+          b.addEventListener('click', () => selectMesh(m));
+          debugPanel.append(b);
+        });
+        const clear = document.createElement('button');
+        clear.textContent = 'Clear selection';
+        Object.assign(clear.style, { padding: '5px 8px', fontSize: '12px' });
+        clear.addEventListener('click', () => { selectMesh(null); showHint(); });
+        debugPanel.append(clear);
       }
       showHint();
     } catch (err) {
@@ -176,28 +213,7 @@ async function startAR() {
       raycaster.setFromCamera(pointer, camera);
 
       const hits = raycaster.intersectObject(modelRoot, true);
-      const mesh = hits.length ? hits[0].object : null;
-
-      if (selected) setHighlight(selected, false);
-      selected = mesh;
-
-      if (!mesh) {
-        showInfo('No part selected', 'Click directly on the model.');
-        return;
-      }
-
-      setHighlight(mesh, true);
-      const names = namesOf(mesh, modelRoot);
-      console.log('Clicked:', names, meshColorHex(mesh));
-      const part = findPart(names, mesh);
-      if (part) {
-        showInfo(part.title, part.text);
-      } else {
-        showInfo(
-          names[0] || '(unnamed mesh)',
-          `No description yet. Mesh: ${names.join(' > ')} | color: ${meshColorHex(mesh)}`
-        );
-      }
+      selectMesh(hits.length ? hits[0].object : null);
     });
 
     anchor.onTargetFound = () => { targetVisible = true; setStatus('Marker FOUND', 'found'); };
